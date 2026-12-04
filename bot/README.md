@@ -1,0 +1,81 @@
+# Injective trading bot: funzioni di base
+
+Funzioni per comprare e vendere coppie spot su Injective operando da un **subaccount**,
+costruite sull'SDK ufficiale `@injectivelabs/sdk-ts` (messaggi e query del modulo exchange **v2**).
+
+Questa cartella è un progetto Node autonomo: usa i pacchetti pubblicati su npm
+e non richiede la build del monorepo.
+
+## Avvio rapido
+
+```bash
+cd bot
+npm install
+cp .env.example .env     # poi inserisci chiave/mnemonic e subaccount
+npm run cli -- info      # verifica indirizzo e subaccount
+npm run cli -- book INJ/USDT 5
+```
+
+La rete di default è **testnet**. Per la mainnet servono `INJECTIVE_NETWORK=mainnet`
+**e** `INJECTIVE_ALLOW_MAINNET=true`.
+
+## Configurazione (`.env`)
+
+| Variabile | Descrizione |
+| --- | --- |
+| `INJECTIVE_NETWORK` | `testnet` (default) o `mainnet` |
+| `INJECTIVE_ALLOW_MAINNET` | deve essere `true` per operare su mainnet |
+| `INJECTIVE_PRIVATE_KEY` / `INJECTIVE_MNEMONIC` | credenziali (una sola delle due) |
+| `INJECTIVE_SUBACCOUNT_INDEX` | indice del subaccount (0 = default) |
+| `INJECTIVE_SUBACCOUNT_ID` | in alternativa, l'ID completo `0x…` (deve appartenere alla chiave) |
+| `MAX_SLIPPAGE` | slippage massimo degli ordini a mercato (default `0.01` = 1%) |
+| `MAX_ORDER_NOTIONAL` | limite di sicurezza sul controvalore di un ordine (in moneta quote) |
+| `DRY_RUN` | `true` = simula le transazioni senza inviarle |
+
+Il file `.env` è escluso da git. Non committare mai chiavi private.
+
+## Comandi CLI
+
+```bash
+npm run cli -- markets USDT                 # mercati spot attivi
+npm run cli -- market INJ/USDT              # tick size e notional minimo
+npm run cli -- balances INJ/USDT            # saldi base/quote nel subaccount
+npm run cli -- orders INJ/USDT              # ordini aperti
+npm run cli -- buy-market INJ/USDT 0.1      # acquisto a mercato (slippage da MAX_SLIPPAGE)
+npm run cli -- sell-market INJ/USDT 0.1 0.005
+npm run cli -- buy-limit INJ/USDT 0.1 10 --post-only
+npm run cli -- sell-limit INJ/USDT 0.1 40
+npm run cli -- cancel INJ/USDT <orderHash|cid>
+npm run cli -- cancel-all INJ/USDT
+npm run cli -- deposit <denom> <importo> <decimali>    # wallet -> subaccount
+npm run cli -- withdraw <denom> <importo> <decimali>   # subaccount -> wallet
+```
+
+## Uso da codice
+
+```ts
+import { loadConfig } from './src/config.js'
+import { InjectiveTrader } from './src/trader.js'
+
+const trader = new InjectiveTrader(loadConfig())
+const book = await trader.getOrderbook('INJ/USDT', 5)
+const order = await trader.buyLimit('INJ/USDT', '0.1', '10')
+await trader.cancelOrder('INJ/USDT', { cid: order.cid })
+```
+
+## Note sui formati numerici
+
+- Prezzi e quantità in ingresso e in uscita sono **human readable** (es. `12.06` USDT, `0.083` INJ).
+- Prezzo e quantità vengono arrotondati ai tick del mercato (acquisto: prezzo per difetto,
+  vendita: per eccesso, quantità sempre per difetto) e validati contro il notional minimo.
+- Un ordine a mercato invia come prezzo il **peggiore accettabile**: miglior ask (acquisto)
+  o miglior bid (vendita) ± slippage.
+- Le query del chain v2 restituiscono valori LegacyDec (×1e18) che vengono riconvertiti.
+- I saldi del subaccount vengono letti dall'indexer in unità minime e convertiti con i decimali del token.
+
+## Test
+
+```bash
+npm test          # test unitari della parte numerica (nessuna rete)
+npm run typecheck
+```
