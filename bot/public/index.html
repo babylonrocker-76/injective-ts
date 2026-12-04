@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Injective bot: pannello di controllo</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Accesso -->
+  <section id="login" class="login hidden">
+    <form id="login-form" class="card login-card">
+      <h1>Pannello di controllo</h1>
+      <p class="muted">Inserisci il token impostato in <code>DASHBOARD_TOKEN</code>.</p>
+      <input id="token-input" type="password" autocomplete="current-password" placeholder="Token" required>
+      <button type="submit" class="primary">Entra</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </section>
+
+  <main id="app" class="hidden">
+    <header class="topbar">
+      <div class="brand">
+        <strong>Injective bot</strong>
+        <span id="badge-network" class="badge"></span>
+        <span id="badge-dryrun" class="badge warn hidden">DRY RUN</span>
+      </div>
+      <div class="ids">
+        <span title="Indirizzo">🔑 <code id="address"></code></span>
+        <span title="Subaccount">📦 <code id="subaccount"></code></span>
+      </div>
+      <div class="market-select">
+        <input id="market-input" list="market-list" placeholder="INJ/USDT">
+        <datalist id="market-list"></datalist>
+        <button id="market-apply">Apri</button>
+        <button id="logout" class="ghost">Esci</button>
+      </div>
+    </header>
+
+    <p id="global-error" class="banner error hidden"></p>
+    <p id="global-ok" class="banner ok hidden"></p>
+
+    <!-- Statistiche -->
+    <section class="tiles">
+      <div class="tile"><span class="label">Miglior bid</span><span id="t-bid" class="value">–</span></div>
+      <div class="tile"><span class="label">Miglior ask</span><span id="t-ask" class="value">–</span></div>
+      <div class="tile"><span class="label">Spread</span><span id="t-spread" class="value">–</span></div>
+      <div class="tile"><span class="label" id="t-base-label">Base disponibile</span><span id="t-base" class="value">–</span></div>
+      <div class="tile"><span class="label" id="t-quote-label">Quote disponibile</span><span id="t-quote" class="value">–</span></div>
+      <div class="tile"><span class="label">Strategia</span><span id="t-strategy" class="value">–</span></div>
+      <div class="tile"><span class="label">PnL aperto</span><span id="t-unrealized" class="value">–</span></div>
+      <div class="tile"><span class="label">PnL realizzato</span><span id="t-realized" class="value">–</span></div>
+      <div class="tile"><span class="label">Trade chiusi / vinti</span><span id="t-trades" class="value">–</span></div>
+    </section>
+
+    <section class="grid">
+      <!-- Ordine manuale -->
+      <div class="card">
+        <h2>Compra / vendi</h2>
+        <form id="order-form" class="form">
+          <div class="segmented" role="group" aria-label="Lato">
+            <input type="radio" name="side" id="side-buy" value="buy" checked><label for="side-buy" class="buy">Compra</label>
+            <input type="radio" name="side" id="side-sell" value="sell"><label for="side-sell" class="sell">Vendi</label>
+          </div>
+          <div class="segmented" role="group" aria-label="Tipo">
+            <input type="radio" name="type" id="type-market" value="market" checked><label for="type-market">A mercato</label>
+            <input type="radio" name="type" id="type-limit" value="limit"><label for="type-limit">Limite</label>
+          </div>
+          <label><span>Quantità <span id="qty-unit"></span></span>
+            <input name="quantity" type="text" inputmode="decimal" required>
+          </label>
+          <label class="limit-only hidden">Prezzo
+            <input name="price" type="text" inputmode="decimal">
+          </label>
+          <label class="market-only">Slippage massimo (0.01 = 1%)
+            <input name="slippage" type="text" inputmode="decimal" placeholder="da configurazione">
+          </label>
+          <label class="limit-only hidden check"><input name="postOnly" type="checkbox"> Post-only (solo maker)</label>
+          <p id="order-preview" class="muted"></p>
+          <button type="submit" class="primary">Invia ordine</button>
+        </form>
+      </div>
+
+      <!-- Strategia -->
+      <div class="card">
+        <h2>Strategia take profit / stop loss</h2>
+        <form id="strategy-form" class="form two-col">
+          <label>Take profit %<input name="gainTargetPct" type="text" inputmode="decimal"></label>
+          <label>Stop loss %<input name="stopLossPct" type="text" inputmode="decimal"></label>
+          <label>Importo acquisto (quote)<input name="buyValueQuote" type="text" inputmode="decimal"></label>
+          <label>Intervallo (secondi)<input name="intervalSeconds" type="text" inputmode="numeric"></label>
+        </form>
+        <div class="actions">
+          <button id="strategy-start" class="primary">Avvia</button>
+          <button id="strategy-stop">Ferma</button>
+          <button id="strategy-close" class="danger">Vendi posizione ora</button>
+        </div>
+        <div id="position-box" class="position muted">Nessuna posizione aperta.</div>
+      </div>
+
+      <!-- Orderbook -->
+      <div class="card">
+        <h2>Orderbook</h2>
+        <div class="book">
+          <table><thead><tr><th>Prezzo bid</th><th>Quantità</th></tr></thead><tbody id="book-bids"></tbody></table>
+          <table><thead><tr><th>Prezzo ask</th><th>Quantità</th></tr></thead><tbody id="book-asks"></tbody></table>
+        </div>
+      </div>
+
+      <!-- Ordini aperti -->
+      <div class="card">
+        <div class="card-head">
+          <h2>Ordini aperti</h2>
+          <button id="cancel-all" class="danger small">Annulla tutti</button>
+        </div>
+        <table>
+          <thead><tr><th>Lato</th><th>Prezzo</th><th>Quantità</th><th>Da eseguire</th><th></th></tr></thead>
+          <tbody id="orders"></tbody>
+        </table>
+      </div>
+
+      <!-- Storico -->
+      <div class="card wide">
+        <h2>Trade chiusi dalla strategia</h2>
+        <table>
+          <thead><tr><th>Chiuso</th><th>Mercato</th><th>Motivo</th><th>Ingresso</th><th>Uscita</th><th>Quantità</th><th>PnL</th><th>%</th></tr></thead>
+          <tbody id="trades"></tbody>
+        </table>
+      </div>
+
+      <!-- Saldi completi e movimenti -->
+      <div class="card">
+        <h2>Saldi</h2>
+        <button id="load-balances" class="small">Carica tutti i saldi</button>
+        <pre id="balances" class="pre muted"></pre>
+      </div>
+
+      <div class="card">
+        <h2>Wallet ↔ subaccount</h2>
+        <form id="transfer-form" class="form two-col">
+          <label>Denom<input name="denom" placeholder="inj"></label>
+          <label>Importo<input name="amount" inputmode="decimal"></label>
+          <label>Decimali<input name="decimals" inputmode="numeric" placeholder="18"></label>
+          <div class="actions">
+            <button type="submit" name="op" value="deposit">Deposita</button>
+            <button type="submit" name="op" value="withdraw">Preleva</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Log -->
+      <div class="card wide">
+        <h2>Log</h2>
+        <pre id="logs" class="pre logs"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

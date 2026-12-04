@@ -19,6 +19,29 @@ npm run cli -- book INJ/USDT 5
 La rete di default è **testnet**. Per la mainnet servono `INJECTIVE_NETWORK=mainnet`
 **e** `INJECTIVE_ALLOW_MAINNET=true`.
 
+## Docker e pagina di controllo
+
+```bash
+cd bot
+cp .env.example .env    # chiave, subaccount e DASHBOARD_TOKEN (openssl rand -hex 24)
+docker compose up -d --build
+```
+
+Poi apri <http://localhost:8080> e inserisci il token. La pagina mostra prezzi, spread, saldi del subaccount,
+orderbook, ordini aperti, stato della strategia con PnL aperto e realizzato, storico dei trade e log, e permette di:
+comprare e vendere (a mercato o limite, con conferma), annullare uno o tutti gli ordini, avviare e fermare la
+strategia cambiando i parametri, vendere subito la posizione aperta, depositare e prelevare dal subaccount.
+
+Sicurezza:
+- la chiave privata arriva solo dal file `.env` (`env_file`) e non viene mai copiata nell'immagine;
+- ogni chiamata API richiede `DASHBOARD_TOKEN` (almeno 16 caratteri, il server non parte senza);
+- la porta è pubblicata solo su `127.0.0.1`. Per aprirla da un'altra macchina usa un tunnel SSH
+  (`ssh -L 8080:localhost:8080 server`) o un reverse proxy con HTTPS, non esporla in chiaro su internet;
+- il container gira come utente non root; la posizione e lo storico dei trade stanno in `./state`.
+
+Comandi utili: `docker compose logs -f`, `docker compose restart`, `docker compose down`.
+Senza Docker: `npm run dashboard`.
+
 ## Configurazione (`.env`)
 
 | Variabile | Descrizione |
@@ -31,6 +54,8 @@ La rete di default è **testnet**. Per la mainnet servono `INJECTIVE_NETWORK=mai
 | `MAX_SLIPPAGE` | slippage massimo degli ordini a mercato (default `0.01` = 1%) |
 | `MAX_ORDER_NOTIONAL` | limite di sicurezza sul controvalore di un ordine (in moneta quote) |
 | `DRY_RUN` | `true` = simula le transazioni senza inviarle |
+| `DASHBOARD_TOKEN` | token di accesso alla pagina di controllo (obbligatorio per il server) |
+| `DASHBOARD_HOST_PORT` | porta sul computer host con Docker (default 8080) |
 
 Il file `.env` è escluso da git. Non committare mai chiavi private.
 

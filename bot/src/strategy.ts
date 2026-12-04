@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { roundToTick, toBn, type Decimalish } from './math.js'
 import type { InjectiveTrader } from './trader.js'
@@ -87,10 +87,49 @@ const savePosition = (file: string, position: Position | undefined) => {
   writeFileSync(file, position ? JSON.stringify(position, null, 2) : '')
 }
 
-const log = (message: string, data?: unknown) => {
+export interface ClosedTrade {
+  ticker: string
+  marketId: string
+  reason: string
+  entryPrice: string
+  /** stima: miglior bid al momento della decisione */
+  exitPrice: string
+  quantity: string
+  pnlQuote: string
+  pnlPct: number
+  openedAt: string
+  closedAt: string
+  buyTxHash?: string
+  sellTxHash?: string
+}
+
+export type LogFn = (message: string, data?: unknown) => void
+
+export const defaultLog: LogFn = (message, data) => {
   const time = new Date().toLocaleString('it-IT', { timeZone: 'Europe/Rome' })
 
   console.log(`[${time}] ${message}${data === undefined ? '' : ' ' + JSON.stringify(data)}`)
+}
+
+/** Storico dei trade chiusi dalla strategia (un JSON per riga) */
+export const tradesFileFor = (stateFile: string) => `${dirname(stateFile)}/trades.jsonl`
+
+export const loadClosedTrades = (stateFile: string): ClosedTrade[] => {
+  const file = tradesFileFor(stateFile)
+
+  if (!existsSync(file)) {
+    return []
+  }
+
+  return readFileSync(file, 'utf-8')
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line) as ClosedTrade)
+}
+
+const appendClosedTrade = (stateFile: string, trade: ClosedTrade) => {
+  mkdirSync(dirname(stateFile), { recursive: true })
+  appendFileSync(tradesFileFor(stateFile), JSON.stringify(trade) + '\n')
 }
 
 export const readStrategyConfig = (market?: string): StrategyConfig => ({
@@ -103,9 +142,15 @@ export const readStrategyConfig = (market?: string): StrategyConfig => ({
 })
 
 export class TakeProfitStopLossStrategy {
+  private stopRequested = false
+  private wake?: () => void
+  running = false
+  lastCheck?: { at: string; bid: string; changePct: number }
+
   constructor(
     private readonly trader: InjectiveTrader,
-    private readonly config: StrategyConfig,
+    readonly config: StrategyConfig,
+    private readonly log: LogFn = defaultLog,
   ) {
     if (config.intervalSeconds < 5) {
       throw new Error('INTERVALLO_CONTROLLO deve essere almeno 5 secondi')
@@ -122,7 +167,7 @@ export class TakeProfitStopLossStrategy {
     const book = await this.trader.getOrderbook(market.marketId, 1)
 
     if (!book.bestAsk) {
-      log('Nessun ask nel book, acquisto rimandato')
+      this.log('Nessun ask nel book, acquisto rimandato')
 
       return undefined
     }
@@ -134,12 +179,12 @@ export class TakeProfitStopLossStrategy {
       'up',
     )
 
-    log(`Apertura posizione: acquisto ${quantity.toFixed()} a ~${book.bestAsk}`)
+    this.log(`Apertura posizione: acquisto ${quantity.toFixed()} a ~${book.bestAsk}`)
 
     const result = await this.trader.buyMarket(market.marketId, quantity)
 
     if (result.dryRun) {
-      log('DRY_RUN: acquisto solo simulato, nessuna posizione salvata', result)
+      this.log('DRY_RUN: acquisto solo simulato, nessuna posizione salvata', result)
 
       return undefined
     }
@@ -156,13 +201,13 @@ export class TakeProfitStopLossStrategy {
     }
 
     savePosition(this.config.stateFile, position)
-    log('Posizione aperta', position)
+    this.log('Posizione aperta', position)
 
     return position
   }
 
   /** Vende la posizione a mercato, limitando la quantità al saldo disponibile nel subaccount */
-  async closePosition(position: Position, reason: string): Promise<boolean> {
+  async closePosition(position: Position, reason: string, exitPrice?: string): Promise<boolean> {
     const market = await this.trader.getMarket(position.marketId)
     let quantity = toBn(position.quantity)
 
@@ -171,22 +216,41 @@ export class TakeProfitStopLossStrategy {
 
       if (market.baseDecimals !== undefined && toBn(base.available).lt(quantity)) {
         quantity = roundToTick(base.available, market.minQuantityTickSize, 'down')
-        log(`Saldo base inferiore alla posizione, vendo ${quantity.toFixed()}`)
+        this.log(`Saldo base inferiore alla posizione, vendo ${quantity.toFixed()}`)
       }
     } catch (error) {
-      log('Impossibile leggere il saldo, uso la quantità della posizione', String(error))
+      this.log('Impossibile leggere il saldo, uso la quantità della posizione', String(error))
     }
 
     const result = await this.trader.sellMarket(market.marketId, quantity)
 
     if (result.dryRun) {
-      log(`DRY_RUN: vendita (${reason}) solo simulata`, result)
+      this.log(`DRY_RUN: vendita (${reason}) solo simulata`, result)
 
       return false
     }
 
     savePosition(this.config.stateFile, undefined)
-    log(`Posizione chiusa (${reason})`, result)
+
+    const exit = toBn(exitPrice ?? result.price)
+    const entry = toBn(position.entryPrice)
+    const trade: ClosedTrade = {
+      ticker: position.ticker,
+      marketId: position.marketId,
+      reason,
+      entryPrice: position.entryPrice,
+      exitPrice: exit.toFixed(),
+      quantity: result.quantity,
+      pnlQuote: exit.minus(entry).times(result.quantity).toFixed(),
+      pnlPct: exit.minus(entry).div(entry).times(100).toNumber(),
+      openedAt: position.openedAt,
+      closedAt: new Date().toISOString(),
+      buyTxHash: position.buyTxHash,
+      sellTxHash: result.txHash,
+    }
+
+    appendClosedTrade(this.config.stateFile, trade)
+    this.log(`Posizione chiusa (${reason})`, trade)
 
     return true
   }
@@ -204,7 +268,7 @@ export class TakeProfitStopLossStrategy {
     const book = await this.trader.getOrderbook(position.marketId, 1)
 
     if (!book.bestBid) {
-      log('Nessun bid nel book, attendo')
+      this.log('Nessun bid nel book, attendo')
 
       return false
     }
@@ -216,7 +280,13 @@ export class TakeProfitStopLossStrategy {
       stopLossPct: this.config.stopLossPct,
     })
 
-    log(
+    this.lastCheck = {
+      at: new Date().toISOString(),
+      bid: book.bestBid,
+      changePct: decision.changePct,
+    }
+
+    this.log(
       `Verifica ${position.ticker}: bid ${book.bestBid}, ingresso ${position.entryPrice}, ${decision.changePct.toFixed(2)}%`,
     )
 
@@ -224,30 +294,60 @@ export class TakeProfitStopLossStrategy {
       return false
     }
 
-    return this.closePosition(position, decision.action)
+    return this.closePosition(position, decision.action, book.bestBid)
   }
 
-  /** Ciclo continuo. Si ferma dopo la chiusura della posizione (un solo trade per avvio). */
+  /** Chiede l'arresto del ciclo: termina dopo il controllo in corso */
+  stop(): void {
+    this.stopRequested = true
+    this.wake?.()
+  }
+
+  /** Ciclo continuo. Si ferma dopo la chiusura della posizione o con stop(). */
   async run(): Promise<void> {
-    log('Avvio strategia', this.config)
+    if (this.running) {
+      throw new Error('Strategia già in esecuzione')
+    }
 
-    for (;;) {
-      try {
-        const closed = await this.tick()
+    this.running = true
+    this.stopRequested = false
+    this.log('Avvio strategia', this.config)
 
-        if (closed || this.config.once) {
-          return
+    try {
+      while (!this.stopRequested) {
+        try {
+          const closed = await this.tick()
+
+          if (closed || this.config.once) {
+            return
+          }
+        } catch (error) {
+          // errori temporanei (rete, nodo): non fermano il bot
+          this.log('Errore nel ciclo', error instanceof Error ? error.message : String(error))
+
+          if (this.config.once) {
+            throw error
+          }
         }
-      } catch (error) {
-        // errori temporanei (rete, nodo): non fermano il bot
-        log('Errore nel ciclo', error instanceof Error ? error.message : String(error))
 
-        if (this.config.once) {
-          throw error
+        if (this.stopRequested) {
+          break
         }
+
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, this.config.intervalSeconds * 1000)
+
+          this.wake = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+        })
       }
 
-      await new Promise((resolve) => setTimeout(resolve, this.config.intervalSeconds * 1000))
+      this.log('Strategia fermata')
+    } finally {
+      this.running = false
+      this.wake = undefined
     }
   }
 }

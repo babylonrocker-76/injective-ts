@@ -8,7 +8,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test --import tsx src/math.test.ts src/strategy.test.ts",
-    "cli": "tsx src/cli.ts"
+    "cli": "tsx src/cli.ts",
+    "start": "node dist/server.js",
+    "dashboard": "tsx src/server.ts"
   },
   "dependencies": {
     "@injectivelabs/networks": "^1.21.3",
