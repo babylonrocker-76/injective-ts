@@ -1,4 +1,5 @@
 import { loadConfig } from './config.js'
+import { readStrategyConfig, TakeProfitStopLossStrategy } from './strategy.js'
 import { InjectiveTrader } from './trader.js'
 
 const HELP = `Uso: npm run cli -- <comando> [argomenti]
@@ -18,6 +19,9 @@ Trading (inviano transazioni, o le simulano con DRY_RUN=true):
   sell-limit  <mercato> <quantità> <prezzo> [--post-only]
   cancel      <mercato> <orderHash|cid>
   cancel-all  <mercato>
+
+Strategia take profit / stop loss (parametri dal .env):
+  strategy [mercato] [--once]            compra VALORE_USDT e vende a +GAIN_TARGET% / -STOP_LOSS%
 
 Movimenti wallet <-> subaccount (importo human readable):
   deposit  <denom> <importo> <decimali>
@@ -152,6 +156,12 @@ const main = async () => {
           ? await trader.deposit(args[0], args[1], decimals)
           : await trader.withdraw(args[0], args[1], decimals),
       )
+    }
+
+    case 'strategy': {
+      const strategyConfig = { ...readStrategyConfig(args[0]), once: flags.includes('--once') }
+
+      return new TakeProfitStopLossStrategy(trader, strategyConfig).run()
     }
 
     default:

@@ -51,6 +51,29 @@ npm run cli -- deposit <denom> <importo> <decimali>    # wallet -> subaccount
 npm run cli -- withdraw <denom> <importo> <decimali>   # subaccount -> wallet
 ```
 
+## Strategia take profit / stop loss
+
+Ripresa dal bot precedente, ora costruita sulle funzioni sopra:
+
+```bash
+npm run cli -- strategy INJ/USDT          # ciclo continuo, si ferma dopo la vendita
+npm run cli -- strategy INJ/USDT --once   # un solo controllo
+```
+
+1. Senza posizione aperta compra a mercato `VALORE_USDT` di base (quantità arrotondata per eccesso al tick).
+2. Ogni `INTERVALLO_CONTROLLO` secondi confronta il **miglior bid** (il prezzo a cui si venderebbe davvero)
+   con il prezzo di ingresso.
+3. Vende a mercato a `+GAIN_TARGET%` (take profit) o `-STOP_LOSS%` (stop loss), senza superare il saldo
+   disponibile nel subaccount.
+
+La posizione aperta è salvata in `STATE_FILE` (default `state/position.json`), così un riavvio riprende il
+monitoraggio. Il prezzo di ingresso è il miglior ask al momento dell'acquisto (stima: il fill reale può
+differire entro lo slippage). Con `DRY_RUN=true` gli ordini sono solo simulati e nessuna posizione viene salvata.
+
+Rispetto al bot precedente: prezzi dall'orderbook di Injective invece che da CoinGecko, ordini a mercato con
+margine di slippage (prima il prezzo limite era il prezzo corrente, quindi l'ordine poteva non essere
+eseguito), niente fallback su swap Astroport, cancellazione ordini sulla rete giusta.
+
 ## Uso da codice
 
 ```ts

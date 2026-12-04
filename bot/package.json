@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test --import tsx src/math.test.ts",
+    "test": "node --test --import tsx src/math.test.ts src/strategy.test.ts",
     "cli": "tsx src/cli.ts"
   },
   "dependencies": {
