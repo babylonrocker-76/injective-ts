@@ -5,6 +5,7 @@ import { extname, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadConfig } from './config.js'
 import { toBn } from './math.js'
+import { AccessGuard, normalizeIp, parseAllowList } from './security.js'
 import {
   loadClosedTrades,
   loadPosition,
@@ -37,6 +38,12 @@ if (token.length < 16) {
 
 const port = Number(process.env.DASHBOARD_PORT ?? 8080)
 const host = process.env.DASHBOARD_HOST ?? '0.0.0.0'
+/** true quando davanti al server c'è un reverse proxy fidato (Caddy) che imposta X-Forwarded-For */
+const trustProxy = ['1', 'true', 'yes'].includes((process.env.TRUST_PROXY ?? '').toLowerCase())
+const allowList = parseAllowList(process.env.DASHBOARD_ALLOWED_IPS)
+const guard = new AccessGuard()
+
+setInterval(() => guard.prune(), 60_000).unref()
 
 // --- log in memoria, mostrati nella pagina ------------------------------------
 
@@ -85,6 +92,22 @@ const sendJson = (res: ServerResponse, status: number, body: unknown) => {
     'cache-control': 'no-store',
   })
   res.end(JSON.stringify(body))
+}
+
+const clientIp = (req: IncomingMessage): string => {
+  if (trustProxy) {
+    const forwarded = String(req.headers['x-forwarded-for'] ?? '')
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+
+    // l'ultimo valore è quello aggiunto dal proxy fidato: gli altri li può falsificare il client
+    if (forwarded.length) {
+      return normalizeIp(forwarded[forwarded.length - 1])
+    }
+  }
+
+  return normalizeIp(req.socket.remoteAddress ?? 'sconosciuto')
 }
 
 const isAuthorized = (req: IncomingMessage): boolean => {
@@ -371,6 +394,7 @@ const serveStatic = async (pathname: string, res: ServerResponse) => {
       'content-type': CONTENT_TYPES[extname(relative)] ?? 'application/octet-stream',
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+      'referrer-policy': 'no-referrer',
     })
     res.end(content)
   } catch {
@@ -382,8 +406,13 @@ const serveStatic = async (pathname: string, res: ServerResponse) => {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
+  const ip = clientIp(req)
 
   try {
+    if (allowList && !allowList(ip)) {
+      throw new HttpError(403, 'Accesso non consentito da questo indirizzo')
+    }
+
     if (!url.pathname.startsWith('/api/')) {
       if (req.method !== 'GET') {
         throw new HttpError(405, 'Metodo non consentito')
@@ -392,9 +421,28 @@ const server = createServer(async (req, res) => {
       return await serveStatic(url.pathname, res)
     }
 
+    const lockSeconds = guard.lockRemainingSeconds(ip)
+
+    if (lockSeconds > 0) {
+      throw new HttpError(
+        429,
+        `Troppi tentativi errati: accesso bloccato per ${Math.ceil(lockSeconds / 60)} minuti`,
+      )
+    }
+
+    if (!guard.allowRequest(ip)) {
+      throw new HttpError(429, 'Troppe richieste, riprova tra un minuto')
+    }
+
     if (!isAuthorized(req)) {
+      const locked = guard.recordFailure(ip)
+
+      log(`Token errato da ${ip}${locked ? ': indirizzo bloccato temporaneamente' : ''}`)
+
       throw new HttpError(401, 'Token non valido')
     }
+
+    guard.recordSuccess(ip)
 
     const handler = routes[`${req.method} ${url.pathname}`]
 
@@ -418,7 +466,10 @@ const server = createServer(async (req, res) => {
 })
 
 server.listen(port, host, () => {
-  log(`Pagina di controllo su http://${host}:${port}`)
+  log(`Pagina di controllo su http://${host}:${port}`, {
+    trustProxy,
+    allowList: process.env.DASHBOARD_ALLOWED_IPS || 'tutti',
+  })
 })
 
 const shutdown = () => {

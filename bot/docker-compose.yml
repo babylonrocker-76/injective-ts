@@ -9,7 +9,7 @@ services:
       STATE_FILE: /app/state/position.json
       DASHBOARD_PORT: "8080"
     ports:
-      # solo su localhost: per accedere da un'altra macchina usa un tunnel SSH o un reverse proxy con HTTPS
-      - "127.0.0.1:${DASHBOARD_HOST_PORT:-8080}:8080"
+      # raggiungibile da tutte le interfacce (anche da remoto) in HTTP semplice
+      - "${DASHBOARD_HOST_PORT:-8080}:8080"
     volumes:
       - ./state:/app/state

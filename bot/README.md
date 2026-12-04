@@ -27,16 +27,21 @@ cp .env.example .env    # chiave, subaccount e DASHBOARD_TOKEN (openssl rand -he
 docker compose up -d --build
 ```
 
-Poi apri <http://localhost:8080> e inserisci il token. La pagina mostra prezzi, spread, saldi del subaccount,
-orderbook, ordini aperti, stato della strategia con PnL aperto e realizzato, storico dei trade e log, e permette di:
-comprare e vendere (a mercato o limite, con conferma), annullare uno o tutti gli ordini, avviare e fermare la
-strategia cambiando i parametri, vendere subito la posizione aperta, depositare e prelevare dal subaccount.
+Poi apri `http://<ip-del-server>:8080` (o <http://localhost:8080> dalla stessa macchina) e inserisci il token.
+La pagina mostra prezzi, spread, saldi del subaccount, orderbook, ordini aperti, stato della strategia con PnL
+aperto e realizzato, storico dei trade e log, e permette di: comprare e vendere (a mercato o limite, con conferma),
+annullare uno o tutti gli ordini, avviare e fermare la strategia cambiando i parametri, vendere subito la posizione
+aperta, depositare e prelevare dal subaccount.
 
-Sicurezza:
-- la chiave privata arriva solo dal file `.env` (`env_file`) e non viene mai copiata nell'immagine;
+Accesso da remoto e sicurezza:
+- il container risponde in **HTTP** su tutte le interfacce, porta `DASHBOARD_HOST_PORT` (default 8080):
+  ricordati di aprirla nel firewall del server;
+- in HTTP il token viaggia in chiaro: va bene per una prima fase, poi metti il bot dietro Traefik con HTTPS
+  e imposta `TRUST_PROXY=true`, così i controlli usano l'IP reale del client;
 - ogni chiamata API richiede `DASHBOARD_TOKEN` (almeno 16 caratteri, il server non parte senza);
-- la porta è pubblicata solo su `127.0.0.1`. Per aprirla da un'altra macchina usa un tunnel SSH
-  (`ssh -L 8080:localhost:8080 server`) o un reverse proxy con HTTPS, non esporla in chiaro su internet;
+- dopo 5 token errati in 15 minuti l'IP viene bloccato per 15 minuti; massimo 120 richieste al minuto per IP;
+- `DASHBOARD_ALLOWED_IPS` (opzionale) limita l'accesso a IP o reti precise, es. `93.44.10.5,192.168.1.0/24`;
+- la chiave privata arriva solo dal file `.env` (`env_file`) e non viene mai copiata nell'immagine;
 - il container gira come utente non root; la posizione e lo storico dei trade stanno in `./state`.
 
 Comandi utili: `docker compose logs -f`, `docker compose restart`, `docker compose down`.
@@ -55,7 +60,9 @@ Senza Docker: `npm run dashboard`.
 | `MAX_ORDER_NOTIONAL` | limite di sicurezza sul controvalore di un ordine (in moneta quote) |
 | `DRY_RUN` | `true` = simula le transazioni senza inviarle |
 | `DASHBOARD_TOKEN` | token di accesso alla pagina di controllo (obbligatorio per il server) |
-| `DASHBOARD_HOST_PORT` | porta sul computer host con Docker (default 8080) |
+| `DASHBOARD_HOST_PORT` | porta pubblicata dal container, raggiungibile da remoto (default 8080) |
+| `DASHBOARD_ALLOWED_IPS` | opzionale: IP/reti consentiti, separati da virgola |
+| `TRUST_PROXY` | `true` solo dietro un reverse proxy (Traefik) |
 
 Il file `.env` è escluso da git. Non committare mai chiavi private.
 
