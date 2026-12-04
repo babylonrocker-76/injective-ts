@@ -1,0 +1,15 @@
+services:
+  injective-bot:
+    build: .
+    container_name: injective-bot
+    restart: unless-stopped
+    # tutte le impostazioni, chiave e DASHBOARD_TOKEN compresi, vengono dal file .env
+    env_file: .env
+    environment:
+      STATE_FILE: /app/state/position.json
+      DASHBOARD_PORT: "8080"
+    ports:
+      # raggiungibile da tutte le interfacce (anche da remoto) in HTTP semplice
+      - "${DASHBOARD_HOST_PORT:-8080}:8080"
+    volumes:
+      - ./state:/app/state
